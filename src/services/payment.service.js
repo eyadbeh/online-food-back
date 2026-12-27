@@ -4,42 +4,32 @@ const ApiError = require('../utils/apiError');
 
 const INTENTION_API = 'https://accept.paymob.com/v1/intention/';
 const PAYMOB_BASE = 'https://accept.paymob.com';
-const SECRET_KEY = process.env.PAYMOB_SECRET_KEY;
-const PUBLIC_KEY = process.env.PAYMOB_PUBLIC_KEY;
-const INTEGRATION_ID = parseInt(process.env.PAYMOB_INTEGRATION_ID);
-const BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:5000';
+
+// Fields covered by Paymob's signature, in the order they are concatenated.
+// "error_occured" is Paymob's spelling.
+const SIGNED_FIELDS = [
+  'amount_cents', 'created_at', 'currency', 'error_occured', 'has_parent_transaction',
+  'id', 'integration_id', 'is_3d_secure', 'is_auth', 'is_capture', 'is_refunded',
+  'is_standalone_payment', 'is_voided', 'order.id', 'owner', 'pending',
+  'source_data.pan', 'source_data.sub_type', 'source_data.type', 'success',
+];
+
+const toCents = (amount) => Math.round(amount * 100);
 
 async function createIntention(order, billingData) {
-  const deliveryFee = order.deliveryFee || 0;
-  const subtotal = order.subtotal || (order.totalAmount - deliveryFee);
-  const amount = Math.round(order.totalAmount);
-
-  const items = order.items.map((i) => ({
-    name: i.product?.name?.en || 'Item',
-    amount: Math.round(i.price),
-    quantity: i.quantity,
-  }));
-
-  const itemSum = items.reduce((s, i) => s + i.amount * i.quantity, 0);
-
-  if (deliveryFee > 0) {
-    items.push({
-      name: 'Delivery Fee',
-      amount: Math.round(deliveryFee),
-      quantity: 1,
-    });
-  }
+  const backendUrl = process.env.BACKEND_URL || 'http://localhost:5000';
+  const amount = toCents(order.totalAmount);
 
   const res = await fetch(INTENTION_API, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: 'Bearer ' + SECRET_KEY,
+      Authorization: 'Bearer ' + process.env.PAYMOB_SECRET_KEY,
     },
     body: JSON.stringify({
       amount,
       currency: 'EGP',
-      payment_methods: [INTEGRATION_ID],
+      payment_methods: [parseInt(process.env.PAYMOB_INTEGRATION_ID, 10)],
       special_reference: order._id.toString(),
       billing_data: {
         first_name: billingData.firstName || billingData.first_name || 'Customer',
@@ -53,66 +43,48 @@ async function createIntention(order, billingData) {
         city: billingData.city || 'Cairo',
         country: billingData.country || 'EG',
       },
-      items,
-      redirection_url: `${BACKEND_URL}/api/payments/paymob/success?orderId=${order._id}`,
-      cancel_url: `${BACKEND_URL}/api/payments/paymob/cancel?orderId=${order._id}`,
+      // Paymob requires the items to add up to the amount, which a coupon would break
+      items: [{ name: `Order ${order._id}`, amount, quantity: 1 }],
+      notification_url: `${backendUrl}/api/payments/paymob/callback`,
+      redirection_url: `${backendUrl}/api/payments/paymob/redirect?orderId=${order._id}`,
     }),
   });
 
   const data = await res.json();
   if (!data.client_secret) throw new ApiError(500, `Paymob Intention API failed: ${JSON.stringify(data)}`);
 
-  const paymentKey = data.payment_keys?.[0]?.key || data.client_secret;
   const clientSecret = data.client_secret;
-  const hostedCheckoutUrl = `${PAYMOB_BASE}/unifiedcheckout/?publicKey=${PUBLIC_KEY}&clientSecret=${clientSecret}`;
 
   return {
     clientSecret,
-    paymentKey,
-    checkoutUrl: hostedCheckoutUrl,
+    paymentKey: data.payment_keys?.[0]?.key || clientSecret,
+    checkoutUrl: `${PAYMOB_BASE}/unifiedcheckout/?publicKey=${process.env.PAYMOB_PUBLIC_KEY}&clientSecret=${clientSecret}`,
     intentionId: data.id,
     intentionOrderId: data.intention_order_id,
   };
 }
 
-function verifyCallback(body) {
-  const obj = body.obj || body;
-  const receivedHmac = obj.hmac;
-  if (!receivedHmac) return false;
+/**
+ * Checks the HMAC-SHA512 signature of a "transaction processed" callback.
+ * The key is the HMAC secret from the Paymob dashboard, not the API secret key.
+ */
+function verifyCallback(transaction, receivedHmac) {
+  const secret = process.env.PAYMOB_HMAC_SECRET;
+  if (!secret || !transaction || typeof receivedHmac !== 'string') return false;
 
-  const orderVal = obj.order && typeof obj.order === 'object' ? obj.order.id : obj.order;
+  const signedText = SIGNED_FIELDS
+    .map((field) => field.split('.').reduce((value, key) => value?.[key], transaction))
+    .map((value) => (value === undefined || value === null ? '' : String(value)))
+    .join('');
 
-  const raw = [
-    obj.amount_cents,
-    obj.created_at,
-    obj.currency,
-    obj.error_occured,
-    obj.has_parent_transaction,
-    obj.id,
-    obj.integration_id,
-    obj.is_3d_secure,
-    obj.is_auth,
-    obj.is_capture,
-    obj.is_refunded,
-    obj.is_standalone_payment,
-    obj.is_voided,
-    orderVal,
-    obj.owner,
-    obj.pending,
-    obj.source_data_pan,
-    obj.source_data_sub_type,
-    obj.source_data_type,
-    obj.success,
-    obj.txn_response_code,
-  ];
+  const expected = crypto.createHmac('sha512', secret).update(signedText).digest();
+  const received = Buffer.from(receivedHmac, 'hex');
 
-  const stringToHash = raw.map((v) => (v === undefined || v === null ? '' : String(v))).join('');
-  const computed = crypto.createHmac('sha256', SECRET_KEY).update(stringToHash).digest('hex');
-  return computed === receivedHmac;
+  return received.length === expected.length && crypto.timingSafeEqual(received, expected);
 }
 
 async function logPayment({ order, user, provider, transactionId, amount, currency = 'EGP', status, rawResponse }) {
   return Payment.create({ order, user, provider, transactionId, amount, currency, status, rawResponse });
 }
 
-module.exports = { createIntention, verifyCallback, logPayment };
+module.exports = { createIntention, verifyCallback, logPayment, toCents };

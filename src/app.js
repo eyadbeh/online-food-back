@@ -28,7 +28,6 @@ const knowledgeBaseRoutes = require('./routes/knowledgeBase.routes');
 const publicKnowledgeBaseRoutes = require('./routes/publicKnowledgeBase.routes');
 const adminRoutes = require('./routes/admin.routes');
 const systemRoutes = require('./routes/system.routes');
-const devRoutes = require('./routes/dev.routes');
 const userRoutes = require('./routes/user.routes');
 const checkoutRoutes = require('./routes/checkout.routes');
 
@@ -70,7 +69,6 @@ app.use('/api/admin/knowledge-base', knowledgeBaseRoutes);
 app.use('/api/knowledge-base', publicKnowledgeBaseRoutes);
 app.use('/api/admin/admins', adminRoutes);
 app.use('/api/system', systemRoutes);
-app.use('/api/dev', devRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/checkout', checkoutRoutes);
 

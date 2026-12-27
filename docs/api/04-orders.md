@@ -186,7 +186,7 @@ Before creating an order, you need:
 2. Receive `clientSecret` and `checkoutUrl`
 3. Redirect user to `checkoutUrl` (Paymob hosted checkout page)
 4. User completes payment on Paymob's page
-5. Paymob redirects user back to your success/cancel URL
+5. Paymob redirects the user back, and the backend sends them to the order page
 6. Paymob sends a webhook callback to your backend to confirm the transaction
 
 ---

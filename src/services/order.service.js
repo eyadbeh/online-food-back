@@ -4,6 +4,7 @@ const Address = require('../models/Address');
 const Coupon = require('../models/Coupon');
 const DeliveryZone = require('../models/DeliveryZone');
 const ApiError = require('../utils/apiError');
+const { ROLES } = require('../constants');
 const { getIO } = require('../utils/io');
 const { createIntention, logPayment } = require('./payment.service');
 const { logAction } = require('./auditLog.service');
@@ -123,6 +124,7 @@ async function createOrder(userId, { addressId, couponCode, paymentMethod, notes
       const address = await Address.findById(addressId);
       const paymob = await createIntention(populated, address);
       populated.paymentKey = paymob.paymentKey;
+      populated.paymobOrderId = String(paymob.intentionOrderId);
       await populated.save();
       await logPayment({
         order: order._id,
@@ -162,8 +164,9 @@ async function createOrder(userId, { addressId, couponCode, paymentMethod, notes
   return { order: populated };
 }
 
-async function getOrder(orderId, userId) {
-  const order = await Order.findById(orderId)
+async function getOrder(orderId, user) {
+  const filter = user.role === ROLES.ADMIN ? { _id: orderId } : { _id: orderId, user: user._id };
+  const order = await Order.findOne(filter)
     .populate('items.product', 'name price image')
     .populate('address', 'title street building floor apartment phone');
 

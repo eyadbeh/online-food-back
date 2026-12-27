@@ -94,9 +94,9 @@ async function chat(userId, message, conversationId) {
   let reply;
   try {
     const result = await client.models.generateContent({
-      model: 'gemini-2.0-flash',
-      systemInstruction: systemPrompt,
+      model: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
       contents,
+      config: { systemInstruction: systemPrompt },
     });
     reply = result.text;
   } catch (err) {
