@@ -24,6 +24,7 @@ const orderSchema = new mongoose.Schema(
     paymentMethod: { type: String, required: true, enum: ['cod', 'paymob'] },
     paymentStatus: { type: String, enum: ['pending', 'paid', 'failed'], default: 'pending' },
     paymentKey: { type: String },
+    paymobOrderId: { type: String },
     orderStatus: {
       type: String,
       enum: ['pending', 'confirmed', 'preparing', 'out_for_delivery', 'delivered', 'cancelled'],
@@ -38,5 +39,6 @@ const orderSchema = new mongoose.Schema(
 orderSchema.index({ user: 1 });
 orderSchema.index({ orderStatus: 1 });
 orderSchema.index({ createdAt: -1 });
+orderSchema.index({ paymobOrderId: 1 }, { unique: true, sparse: true });
 
 module.exports = mongoose.model('Order', orderSchema);

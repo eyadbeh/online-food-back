@@ -8,7 +8,7 @@ const createOrder = catchAsync(async (req, res) => {
 });
 
 const getOrder = catchAsync(async (req, res) => {
-  const order = await orderService.getOrder(req.params.orderId, req.user._id);
+  const order = await orderService.getOrder(req.params.orderId, req.user);
   sendSuccess(res, { order });
 });
 

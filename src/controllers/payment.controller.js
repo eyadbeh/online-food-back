@@ -1,94 +1,77 @@
 const mongoose = require('mongoose');
 const Order = require('../models/Order');
-const { verifyCallback, logPayment } = require('../services/payment.service');
+const { verifyCallback, logPayment, toCents } = require('../services/payment.service');
 const catchAsync = require('../utils/catchAsync');
+const ApiError = require('../utils/apiError');
 const { sendSuccess } = require('../utils/apiResponse');
 const { getIO } = require('../utils/io');
 
 const paymobCallback = catchAsync(async (req, res) => {
-  const body = req.body;
-  const obj = body.obj || body;
+  const { type, obj: transaction } = req.body || {};
 
-  const isValid = verifyCallback(body);
-  if (!isValid) {
-    console.warn('Paymob callback HMAC verification failed', obj.id);
-    return sendSuccess(res, null, 'Callback acknowledged');
+  // Paymob also sends card token callbacks to the same address
+  if (type && type !== 'TRANSACTION') {
+    return sendSuccess(res, null, 'Callback ignored');
   }
 
-  const orderRef = obj.special_reference || obj.order?.special_reference || obj.order?.merchant_order_id;
-  const transactionId = obj.id;
-
-  if (!orderRef) {
-    return sendSuccess(res, null, 'No order reference');
+  if (!verifyCallback(transaction, req.query.hmac)) {
+    throw new ApiError(401, 'Invalid callback signature');
   }
 
-  const order = await Order.findById(orderRef);
-  if (!order) {
-    return sendSuccess(res, null, 'Order not found');
+  // Match on Paymob's order id: it is signed, while merchant_order_id is not
+  const order = await Order.findOne({ paymobOrderId: String(transaction.order.id) });
+  if (!order || transaction.pending) {
+    return sendSuccess(res, null, 'Nothing to update');
   }
 
-  if (order.paymentStatus === 'paid') {
-    return sendSuccess(res, null, 'Already paid');
+  const succeeded = transaction.success === true;
+
+  if (succeeded && transaction.amount_cents !== toCents(order.totalAmount)) {
+    throw new ApiError(400, 'Paid amount does not match the order total');
   }
 
-  const success = obj.success === true || obj.success === 'true';
+  // The filter makes repeated callbacks harmless, and a late failure cannot undo a payment
+  const paymentStatus = succeeded ? 'paid' : 'failed';
+  const updated = await Order.findOneAndUpdate(
+    { _id: order._id, paymentStatus: { $nin: ['paid', paymentStatus] } },
+    { paymentStatus },
+    { returnDocument: 'after' }
+  );
+  if (!updated) {
+    return sendSuccess(res, null, 'Already processed');
+  }
 
-  const io = getIO();
+  await logPayment({
+    order: order._id,
+    user: order.user,
+    provider: 'paymob',
+    transactionId: String(transaction.id),
+    amount: order.totalAmount,
+    status: paymentStatus,
+    rawResponse: transaction,
+  });
 
-  if (success) {
-    order.paymentStatus = 'paid';
-    await order.save();
-
-    await logPayment({
-      order: order._id,
-      user: order.user,
-      provider: 'paymob',
-      transactionId: String(transactionId),
-      amount: order.totalAmount,
-      status: 'paid',
-      rawResponse: obj,
-    });
-
-    io?.to(`user:${order.user}`).emit('order_status_updated', {
-      orderId: order._id,
-      orderStatus: order.orderStatus,
-      paymentStatus: 'paid',
-    });
-    io?.to(`user:${order.user}`).emit('payment_completed', {
-      orderId: order._id,
-    });
+  const room = getIO()?.to(`user:${order.user}`);
+  if (succeeded) {
+    room?.emit('order_status_updated', { orderId: order._id, orderStatus: order.orderStatus, paymentStatus });
+    room?.emit('payment_completed', { orderId: order._id });
   } else {
-    order.paymentStatus = 'failed';
-    await order.save();
-
-    io?.to(`user:${order.user}`).emit('payment_failed', {
-      orderId: order._id,
-    });
-
-    await logPayment({
-      order: order._id,
-      user: order.user,
-      provider: 'paymob',
-      transactionId: String(transactionId),
-      amount: order.totalAmount,
-      status: 'failed',
-      rawResponse: obj,
-    });
+    room?.emit('payment_failed', { orderId: order._id });
   }
 
-  sendSuccess(res, null, success ? 'Payment processed' : 'Payment failed');
+  sendSuccess(res, null, succeeded ? 'Payment processed' : 'Payment failed');
 });
 
-const paymobRedirect = catchAsync(async (req, res) => {
+/**
+ * Sends the customer back to the order page. It never changes the order:
+ * only the signed callback decides whether the payment succeeded.
+ */
+const paymobRedirect = (req, res) => {
+  const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
   const { orderId } = req.query;
-  if (orderId && mongoose.Types.ObjectId.isValid(orderId)) {
-    const order = await Order.findById(orderId);
-    if (order && order.paymentStatus === 'pending') {
-      order.paymentStatus = 'failed';
-      await order.save();
-    }
-  }
-  sendSuccess(res, null, 'Redirect processed');
-});
+  const page = mongoose.isValidObjectId(orderId) ? `account/orders/${orderId}/tracking` : 'account/orders';
+
+  res.redirect(`${frontendUrl}/${page}`);
+};
 
 module.exports = { paymobCallback, paymobRedirect };

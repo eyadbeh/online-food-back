@@ -125,7 +125,7 @@ On the Paymob checkout page, use these **test card details**:
 After submitting, Paymob will:
 1. Process the payment (in test mode, it always succeeds with this card)
 2. Send a **webhook callback** to your ngrok URL: `https://abc123.ngrok-free.app/api/payments/paymob/callback`
-3. Redirect you back to `http://localhost:5173/payments/paymob/success?orderId=...`
+3. Redirect you back to the order page: `http://localhost:5173/account/orders/<order_id>/tracking`
 
 ---
 
@@ -143,7 +143,7 @@ Look at **Terminal 1** (backend logs). You should see:
 ```
 POST /api/payments/paymob/callback 200 ...
 ```
-If you see `Paymob callback HMAC verification failed`, the webhook arrived but HMAC didn't verify — check that `PAYMOB_SECRET_KEY` in `.env` is correct.
+If the callback returns `401`, its signature did not match. Check that `PAYMOB_HMAC_SECRET` in `.env` is the HMAC secret from the Paymob dashboard. It is not the secret key.
 
 ### Check the Payment record
 Paymob creates a `Payment` document in the database. You can check it via:
@@ -160,7 +160,7 @@ Authorization: Bearer <admin_token>
 |---------|----------|
 | `Paymob intention failed` | Check your `PAYMOB_API_KEY` in `.env` — make sure it's the full base64 string with no spaces or line breaks |
 | `Paymob payment initiation failed` | ngrok might not be running, or `BACKEND_URL` is wrong in `.env` — check and restart backend |
-| Webhook `HMAC verification failed` | Make sure `PAYMOB_SECRET_KEY` matches the one in your Paymob dashboard (Settings → API Keys) |
+| Webhook returns `401` | Make sure `PAYMOB_HMAC_SECRET` matches the HMAC secret in your Paymob dashboard |
 | Checkout page shows error | Your `PAYMOB_INTEGRATION_ID` might be wrong — double-check it's the numeric ID from Paymob dashboard |
 | ngrok shows `ERR_NGROK_6024` | Your ngrok account might need authentication. Run `ngrok config add-authtoken YOUR_TOKEN` (get token from https://dashboard.ngrok.com) |
 | Cart is empty when creating order | Add items to cart first: `POST /api/cart/items` with `{ "product": "<product_id>", "quantity": 1 }` |

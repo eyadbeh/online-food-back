@@ -10,7 +10,7 @@ AI-powered food ordering platform API built with Node.js, Express, MongoDB, and 
 
 - **Authentication** — Email/password registration, Google OAuth, GitHub OAuth, JWT with refresh token rotation
 - **Email Verification** — Nodemailer-based email verification on registration (24h expiry)
-- **Paymob Payments** — Intention API with Unified Checkout (PCI-DSS compliant), plus COD
+- **Paymob Payments** — Intention API with Unified Checkout and signed callbacks (HMAC-SHA512), plus cash on delivery
 - **Real-time Orders** — Socket.IO-powered order status updates and admin notifications
 - **AI Assistant** — Gemini-powered chatbot with full menu context (products, categories, FAQs)
 - **Admin Dashboard** — Analytics (revenue, orders, top products), user management, audit logs
@@ -115,7 +115,8 @@ SMTP_PASS=your-app-password
 # Paymob
 PAYMOB_PUBLIC_KEY=egy_pk_test_...
 PAYMOB_SECRET_KEY=egy_sk_test_...
-PAYMOB_INTEGRATION_ID=5747409
+PAYMOB_HMAC_SECRET=your-hmac-secret   # separate from the secret key
+PAYMOB_INTEGRATION_ID=your-integration-id
 
 # Gemini AI
 GEMINI_API_KEY=your-gemini-key
@@ -145,6 +146,9 @@ npm run dev
 
 # Production
 npm start
+
+# Tests (no database or network needed)
+npm test
 ```
 
 ### Default Admin
@@ -175,8 +179,9 @@ backend/
 │   ├── app.js               # Express app setup + route registration
 │   └── server.js            # HTTP server + Socket.IO bootstrap
 ├── docs/                    # API documentation (per module)
+├── test/                    # Node test runner suites
 ├── package.json
-├── .env
+├── .env.example
 └── README.md
 ```
 
@@ -287,8 +292,7 @@ Paginated endpoints also include:
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | POST | `/paymob/callback` | — | Paymob webhook (transaction callback) |
-| GET | `/paymob/success` | — | Paymob success redirect |
-| GET | `/paymob/cancel` | — | Paymob cancel redirect |
+| GET | `/paymob/redirect` | — | Sends the customer back to the order page |
 
 ### Delivery Zones — `/api/delivery-zones`
 
@@ -448,7 +452,8 @@ Register → sendVerificationEmail() → User clicks link → GET /verify-email/
 - **JWT** — Short-lived access tokens (15 min) + refresh token rotation (7 days)
 - **Password Hashing** — bcrypt with salt rounds
 - **Input Validation** — Joi schemas on every endpoint
-- **PCI-DSS Compliance** — Card data never touches backend (Paymob Unified Checkout)
+- **Card data** — Entered on Paymob's page, never sent to this backend
+- **Payment callbacks** — Accepted only with a valid signature, a known Paymob order and the full amount
 - **Audit Trail** — All admin mutations logged with `from`/`to` metadata
 - **Authorization** — Role-based access (`admin` / `customer`)
 - **Email Verification** — Unverified users blocked from orders and reviews
